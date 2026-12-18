@@ -161,6 +161,9 @@ export interface Settings {
   remoteAdminPort: number;
   remoteAdminInstanceId: string | null;
   remoteAdminFullAccessUuids: string[];
+  remoteAdminFullAccessByInstance: Record<string, string[]>;
+  remoteAdminTunnelInstanceIds: string[];
+  remoteAdminTunnelLegacyInstanceId: string | null;
   remoteAdminTunnelEnabled: boolean;
   spaciousInstanceView: boolean;
 }

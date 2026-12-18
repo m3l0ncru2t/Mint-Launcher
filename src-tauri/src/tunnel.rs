@@ -1,6 +1,6 @@
 //! "Mint Connect" - a built-in private tunnel so remote admin works without
 //! installing Tailscale/WireGuard or touching a router. Built on iroh: every
-//! Mint install has a keypair, its public key is its address, and iroh
+//! shared server has a keypair, its public key is its address, and iroh
 //! finds the other side (NAT hole-punching, falling back to public relay
 //! servers) and encrypts everything end to end.
 //!
@@ -19,7 +19,6 @@ use iroh::endpoint::{presets, Connection};
 use iroh::{Endpoint, EndpointId, SecretKey};
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::atomic::{AtomicU16, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::AsyncWriteExt;
@@ -33,41 +32,66 @@ const DIAL_TIMEOUT: Duration = Duration::from_secs(30);
 /// hostile) client can't open unlimited sockets on the host.
 const MAX_HOST_STREAMS: usize = 128;
 
-/// This install's permanent identity - created on first use and kept in the
-/// data folder, so the connection code an owner hands out stays valid across
-/// restarts. Not sensitive to *see* (it's derived into the public code), but
-/// it's the private half, so it's written owner-readable only.
-pub fn load_or_create_secret(data_dir: &Path) -> std::io::Result<SecretKey> {
-    let path = data_dir.join("tunnel_key");
+/// Each shared server has a stable identity of its own. The old installation-
+/// wide key is reused for the server it previously represented so existing
+/// admins' codes keep working after upgrading.
+fn load_or_create_instance_secret(
+    data_dir: &Path,
+    instance_id: &str,
+    legacy_instance_id: Option<&str>,
+) -> std::io::Result<SecretKey> {
+    let instance_id = uuid::Uuid::parse_str(instance_id)
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidInput, e))?;
+    let instance_id_string = instance_id.to_string();
+    let key_dir = data_dir.join("tunnel_keys");
+    std::fs::create_dir_all(&key_dir)?;
+    let path = key_dir.join(format!("{instance_id_string}.key"));
     if let Ok(bytes) = std::fs::read(&path) {
         if let Ok(arr) = <[u8; 32]>::try_from(bytes.as_slice()) {
             return Ok(SecretKey::from_bytes(&arr));
         }
     }
-    let key = SecretKey::generate();
+
+    let legacy_key = if legacy_instance_id == Some(instance_id_string.as_str()) {
+        std::fs::read(data_dir.join("tunnel_key"))
+            .ok()
+            .and_then(|bytes| <[u8; 32]>::try_from(bytes.as_slice()).ok())
+            .map(|bytes| SecretKey::from_bytes(&bytes))
+    } else {
+        None
+    };
+    let key = legacy_key.unwrap_or_else(SecretKey::generate);
     std::fs::write(&path, key.to_bytes())?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
     }
     Ok(key)
 }
 
-/// The shareable connection code for this install (hex of the public key).
-pub fn connection_code(data_dir: &Path) -> std::io::Result<String> {
-    Ok(load_or_create_secret(data_dir)?.public().to_string())
+/// The shareable connection code for one server instance.
+pub fn connection_code(
+    data_dir: &Path,
+    instance_id: &str,
+    legacy_instance_id: Option<&str>,
+) -> std::io::Result<String> {
+    Ok(load_or_create_instance_secret(data_dir, instance_id, legacy_instance_id)?.public().to_string())
 }
 
 // --- host side ---------------------------------------------------------
 
-/// Starts accepting tunneled connections and forwards each stream to the
-/// local remote admin API on `port` (a shared value, so the supervisor can
-/// keep it current if the owner changes the port without restarting this).
+/// Starts accepting tunneled connections for one server and forwards each
+/// stream to that server's local remote admin API on `port`.
 /// Returns the endpoint so the caller (the remote admin supervisor) can
 /// `close()` it when the feature gets switched off.
-pub async fn start_host(data_dir: &Path, port: Arc<AtomicU16>) -> Result<Endpoint, String> {
-    let secret = load_or_create_secret(data_dir).map_err(|e| e.to_string())?;
+pub async fn start_host(
+    data_dir: &Path,
+    instance_id: &str,
+    port: u16,
+    legacy_instance_id: Option<&str>,
+) -> Result<Endpoint, String> {
+    let secret = load_or_create_instance_secret(data_dir, instance_id, legacy_instance_id).map_err(|e| e.to_string())?;
     let endpoint = Endpoint::builder(presets::N0)
         .secret_key(secret)
         .alpns(vec![ALPN.to_vec()])
@@ -91,7 +115,7 @@ pub async fn start_host(data_dir: &Path, port: Arc<AtomicU16>) -> Result<Endpoin
                     let port = port.clone();
                     tokio::spawn(async move {
                         let _permit = permit;
-                        let Ok(tcp) = TcpStream::connect(("127.0.0.1", port.load(Ordering::Relaxed))).await else {
+                        let Ok(tcp) = TcpStream::connect(("127.0.0.1", port)).await else {
                             return;
                         };
                         pipe(tcp, send, recv).await;
@@ -178,6 +202,7 @@ impl ClientTunnel {
                         return Ok(stream);
                     }
                 }
+
             }
             *guard = None;
             let conn = tokio::time::timeout(DIAL_TIMEOUT, endpoint.connect(id, ALPN))
@@ -237,5 +262,42 @@ impl ClientTunnel {
             p.task.abort();
         }
         self.conns.lock().await.remove(&key);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_data_dir() -> std::path::PathBuf {
+        std::env::temp_dir().join(format!("mint-tunnel-test-{}", uuid::Uuid::new_v4()))
+    }
+
+    #[test]
+    fn connection_codes_are_stable_and_unique_per_instance() {
+        let data_dir = temp_data_dir();
+        let first = uuid::Uuid::new_v4().to_string();
+        let second = uuid::Uuid::new_v4().to_string();
+
+        let first_code = connection_code(&data_dir, &first, None).unwrap();
+        let second_code = connection_code(&data_dir, &second, None).unwrap();
+
+        assert_ne!(first_code, second_code);
+        assert_eq!(connection_code(&data_dir, &first, None).unwrap(), first_code);
+        std::fs::remove_dir_all(data_dir).unwrap();
+    }
+
+    #[test]
+    fn legacy_code_is_preserved_for_migrated_instance() {
+        let data_dir = temp_data_dir();
+        std::fs::create_dir_all(&data_dir).unwrap();
+        let legacy_key = SecretKey::generate();
+        std::fs::write(data_dir.join("tunnel_key"), legacy_key.to_bytes()).unwrap();
+        let instance_id = uuid::Uuid::new_v4().to_string();
+
+        let code = connection_code(&data_dir, &instance_id, Some(&instance_id)).unwrap();
+
+        assert_eq!(code, legacy_key.public().to_string());
+        std::fs::remove_dir_all(data_dir).unwrap();
     }
 }

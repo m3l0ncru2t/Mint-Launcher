@@ -50,6 +50,9 @@ export default function App() {
     remoteAdminPort: 25580,
     remoteAdminInstanceId: null,
     remoteAdminFullAccessUuids: [],
+    remoteAdminFullAccessByInstance: {},
+    remoteAdminTunnelInstanceIds: [],
+    remoteAdminTunnelLegacyInstanceId: null,
     remoteAdminTunnelEnabled: false,
     spaciousInstanceView: false,
   });

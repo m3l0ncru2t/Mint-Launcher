@@ -42,8 +42,19 @@ export function SettingsDialog({ profile, settings, onSettingsChange, onClose, i
     settings.themeOpacity[activeThemeKey] ?? activePreset?.defaultOpacity ?? { sidebar: 0.82, modsPanel: 0.82 };
 
   useEffect(() => {
-    api.getTunnelCode().then(setTunnelCode).catch(() => setTunnelCode(null));
-  }, []);
+    const instanceId = settings.remoteAdminInstanceId;
+    if (!instanceId) {
+      setTunnelCode(null);
+      return;
+    }
+    let cancelled = false;
+    api.getTunnelCode(instanceId).then((code) => !cancelled && setTunnelCode(code)).catch(() => {
+      if (!cancelled) setTunnelCode(null);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [settings.remoteAdminInstanceId]);
 
   // The shared server's operators - the only people who can connect as
   // remote admins at all (see remote_api's login), so they're who "full
@@ -486,19 +497,18 @@ export function SettingsDialog({ profile, settings, onSettingsChange, onClose, i
                   }
                 }}
               />
-              Let other admins connect to this server remotely
+              Enable remote admin connections
             </label>
             <button className="ghost-btn small" style={{ marginLeft: 8 }} onClick={() => setShowAdminLog(true)}>
               View admin log
             </button>
             <div className="hint">
-              Lets a trusted admin's own Mint Launcher connect over a private network (Tailscale, WireGuard - never
-              the public internet) to see the console, manage mods, and start/stop/restart. They're let in based on
-              being an operator on the server below - no separate password to manage.
+              Enables trusted admins to manage shared servers. Direct VPN/LAN connections use the selected server
+              below; Mint Connect shares are enabled separately for each server.
             </div>
 
             <div style={{ marginTop: 10 }}>
-              <label htmlFor="remote-admin-instance">Shared server</label>
+              <label htmlFor="remote-admin-instance">Server for direct VPN/LAN connections</label>
               <select
                 id="remote-admin-instance"
                 value={settings.remoteAdminInstanceId ?? ""}
@@ -544,7 +554,10 @@ export function SettingsDialog({ profile, settings, onSettingsChange, onClose, i
                 ) : (
                   sharedOps.map((op) => {
                     const normalize = (u: string) => u.replace(/-/g, "").toLowerCase();
-                    const granted = settings.remoteAdminFullAccessUuids.some((u) => normalize(u) === normalize(op.uuid));
+                    const instanceAccess =
+                      settings.remoteAdminFullAccessByInstance[settings.remoteAdminInstanceId!] ??
+                      settings.remoteAdminFullAccessUuids;
+                    const granted = instanceAccess.some((u) => normalize(u) === normalize(op.uuid));
                     return (
                       <label key={op.uuid} style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 4 }}>
                         <input
@@ -556,8 +569,14 @@ export function SettingsDialog({ profile, settings, onSettingsChange, onClose, i
                             setBusy(true);
                             setError(null);
                             try {
-                              const uuids = await api.setRemoteAdminFullAccess(op.uuid, enabled);
-                              onSettingsChange({ ...settings, remoteAdminFullAccessUuids: uuids });
+                              const uuids = await api.setRemoteAdminFullAccess(settings.remoteAdminInstanceId!, op.uuid, enabled);
+                              onSettingsChange({
+                                ...settings,
+                                remoteAdminFullAccessByInstance: {
+                                  ...settings.remoteAdminFullAccessByInstance,
+                                  [settings.remoteAdminInstanceId!]: uuids,
+                                },
+                              });
                             } catch (err) {
                               setError(String(err));
                             } finally {
@@ -605,15 +624,22 @@ export function SettingsDialog({ profile, settings, onSettingsChange, onClose, i
               <label style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
                 <input
                   type="checkbox"
-                  checked={settings.remoteAdminTunnelEnabled}
+                  checked={!!settings.remoteAdminInstanceId &&
+                    settings.remoteAdminTunnelInstanceIds.includes(settings.remoteAdminInstanceId)}
                   disabled={busy || !settings.remoteAdminEnabled}
                   onChange={async (e) => {
                     const enabled = e.target.checked;
+                    const instanceId = settings.remoteAdminInstanceId;
+                    if (!instanceId) return;
                     setBusy(true);
                     setError(null);
                     try {
-                      await api.setRemoteAdminTunnelEnabled(enabled);
-                      onSettingsChange({ ...settings, remoteAdminTunnelEnabled: enabled });
+                      const instanceIds = await api.setRemoteAdminTunnelEnabled(instanceId, enabled);
+                      onSettingsChange({
+                        ...settings,
+                        remoteAdminTunnelEnabled: false,
+                        remoteAdminTunnelInstanceIds: instanceIds,
+                      });
                     } catch (err) {
                       setError(String(err));
                     } finally {
@@ -621,16 +647,17 @@ export function SettingsDialog({ profile, settings, onSettingsChange, onClose, i
                     }
                   }}
                 />
-                Mint Connect - let admins reach this server from anywhere
+                Mint Connect - share this server from anywhere
               </label>
               <div className="hint">
-                Built-in private connection: no Tailscale, VPN or port forwarding needed. Admins just paste the code
-                below into their Mint (Import Remote Server). Traffic is end-to-end encrypted, and it's the same
-                remote admin API as above - anyone connecting still has to sign in with a Minecraft account that's
-                an operator on the shared server. Anyone who has the code can attempt to connect, so only share it
-                with your admins.
+                Select a server above and enable Mint Connect to share it. Each server has its own code, so you can
+                share multiple servers at once. Admins paste this server's code into Mint (Import Remote Server).
+                Traffic is end-to-end encrypted, and anyone connecting still needs a Microsoft Minecraft account
+                that's an operator on that server. Only share its code with trusted admins.
               </div>
-              {settings.remoteAdminTunnelEnabled && tunnelCode && (
+              {settings.remoteAdminInstanceId &&
+                settings.remoteAdminTunnelInstanceIds.includes(settings.remoteAdminInstanceId) &&
+                tunnelCode && (
                 <div style={{ display: "flex", gap: 6, marginTop: 6, alignItems: "center" }}>
                   <input type="text" readOnly value={tunnelCode} style={{ flex: 1, fontFamily: "monospace" }} />
                   <button

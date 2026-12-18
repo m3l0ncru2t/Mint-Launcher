@@ -75,26 +75,28 @@ pub struct Settings {
     #[serde(default = "default_remote_admin_port")]
     pub remote_admin_port: u16,
     /// The one server instance currently shared over the remote admin API -
-    /// v1 only supports sharing a single instance at a time.
+    /// used by direct VPN/LAN connections. Mint Connect can share several
+    /// instances independently.
     #[serde(default)]
     pub remote_admin_instance_id: Option<String>,
-    /// UUIDs of the ops the owner has handed "full access" to, on top of
-    /// `remote_admin_enabled`: any console command, plus browsing and editing
-    /// *any* file in the shared server's folder (configs, world data,
-    /// `server.properties` - RCON password included). Empty by default - every
-    /// other admin only ever gets mods, resource packs, ops/whitelist/bans,
-    /// the moderation commands and the console view. Per-admin rather than a
-    /// single switch so the owner can trust some ops with the whole server
-    /// without trusting all of them.
+    /// Legacy full-access grants for direct remote admin, retained for
+    /// existing settings files.
     #[serde(default)]
     pub remote_admin_full_access_uuids: Vec<String>,
-    /// "Mint Connect": also accept remote admin connections over the
-    /// built-in tunnel (see `tunnel.rs`), so admins can reach this machine
-    /// from anywhere with just a code - no VPN, no port forwarding. Off by
-    /// default since it makes the API reachable beyond the local network
-    /// (still login-gated by the Mojang handshake + ops list, like always).
+    /// Per-instance full-access grants for remote admins.
+    #[serde(default)]
+    pub remote_admin_full_access_by_instance: HashMap<String, Vec<String>>,
+    /// Legacy installation-wide Mint Connect switch, retained for settings
+    /// migration.
     #[serde(default)]
     pub remote_admin_tunnel_enabled: bool,
+    /// Server instances currently shared through Mint Connect.
+    #[serde(default)]
+    pub remote_admin_tunnel_instance_ids: Vec<String>,
+    /// The instance that used the installation-wide tunnel key before
+    /// Mint Connect supported per-instance codes.
+    #[serde(default)]
+    pub remote_admin_tunnel_legacy_instance_id: Option<String>,
     /// Instance id -> the domain/DDNS name players use to reach that server,
     /// as the owner entered it on the Server tab - also shown to remote
     /// admins of that server.
@@ -135,7 +137,10 @@ impl Default for Settings {
             remote_admin_port: default_remote_admin_port(),
             remote_admin_instance_id: None,
             remote_admin_full_access_uuids: Vec::new(),
+            remote_admin_full_access_by_instance: HashMap::new(),
             remote_admin_tunnel_enabled: false,
+            remote_admin_tunnel_instance_ids: Vec::new(),
+            remote_admin_tunnel_legacy_instance_id: None,
             server_domains: std::collections::HashMap::new(),
             spacious_instance_view: false,
         }
@@ -143,10 +148,25 @@ impl Default for Settings {
 }
 
 pub fn load(path: &Path) -> Settings {
-    std::fs::read_to_string(path)
+    let mut settings: Settings = std::fs::read_to_string(path)
         .ok()
         .and_then(|data| serde_json::from_str(&data).ok())
-        .unwrap_or_default()
+        .unwrap_or_default();
+
+    if settings.remote_admin_tunnel_instance_ids.is_empty() && settings.remote_admin_tunnel_enabled {
+        if let Some(instance_id) = settings.remote_admin_instance_id.clone() {
+            settings.remote_admin_tunnel_instance_ids.push(instance_id.clone());
+            settings.remote_admin_tunnel_legacy_instance_id = Some(instance_id.clone());
+            if !settings.remote_admin_full_access_uuids.is_empty() {
+                settings.remote_admin_full_access_by_instance.insert(
+                    instance_id,
+                    settings.remote_admin_full_access_uuids.clone(),
+                );
+            }
+        }
+    }
+
+    settings
 }
 
 pub fn save(path: &Path, settings: &Settings) -> std::io::Result<()> {
@@ -154,4 +174,37 @@ pub fn save(path: &Path, settings: &Settings) -> std::io::Result<()> {
         std::fs::create_dir_all(parent)?;
     }
     std::fs::write(path, serde_json::to_string_pretty(settings)?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn migrates_the_old_single_server_mint_connect_setting() {
+        let data_dir = std::env::temp_dir().join(format!("mint-settings-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&data_dir).unwrap();
+        let path = data_dir.join("settings.json");
+        let instance_id = uuid::Uuid::new_v4().to_string();
+        std::fs::write(
+            &path,
+            serde_json::json!({
+                "remoteAdminInstanceId": instance_id,
+                "remoteAdminTunnelEnabled": true,
+                "remoteAdminFullAccessUuids": ["admin-uuid"]
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        let settings = load(&path);
+
+        assert_eq!(settings.remote_admin_tunnel_instance_ids, vec![instance_id.clone()]);
+        assert_eq!(settings.remote_admin_tunnel_legacy_instance_id.as_deref(), Some(instance_id.as_str()));
+        assert_eq!(
+            settings.remote_admin_full_access_by_instance.get(&instance_id),
+            Some(&vec!["admin-uuid".to_string()])
+        );
+        std::fs::remove_dir_all(data_dir).unwrap();
+    }
 }

@@ -287,16 +287,17 @@ export const api = {
 
   setRemoteAdminPort: (port: number) => invoke<void>("set_remote_admin_port", { port }),
 
-  setRemoteAdminTunnelEnabled: (enabled: boolean) => invoke<void>("set_remote_admin_tunnel_enabled", { enabled }),
+  setRemoteAdminTunnelEnabled: (instanceId: string, enabled: boolean) =>
+    invoke<string[]>("set_remote_admin_tunnel_enabled", { instanceId, enabled }),
 
-  getTunnelCode: () => invoke<string>("get_tunnel_code"),
+  getTunnelCode: (instanceId: string) => invoke<string>("get_tunnel_code", { instanceId }),
 
   setRemoteAdminInstance: (instanceId: string | null) =>
     invoke<void>("set_remote_admin_instance", { instanceId }),
 
   /** Grants/revokes one op's full access; resolves to the updated list of granted UUIDs. */
-  setRemoteAdminFullAccess: (uuid: string, enabled: boolean) =>
-    invoke<string[]>("set_remote_admin_full_access", { uuid, enabled }),
+  setRemoteAdminFullAccess: (instanceId: string, uuid: string, enabled: boolean) =>
+    invoke<string[]>("set_remote_admin_full_access", { instanceId, uuid, enabled }),
 
   setSpaciousInstanceView: (enabled: boolean) => invoke<void>("set_spacious_instance_view", { enabled }),
 

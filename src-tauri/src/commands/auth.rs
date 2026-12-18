@@ -68,25 +68,44 @@ pub async fn set_remote_admin_port(state: State<'_, AppState>, port: u16) -> Res
 #[tauri::command]
 pub async fn set_remote_admin_full_access(
     state: State<'_, AppState>,
+    instance_id: String,
     uuid: String,
     enabled: bool,
 ) -> Result<Vec<String>, String> {
     let mut current = state.settings.lock().await;
     let normalize = |u: &str| u.replace('-', "").to_lowercase();
-    current.remote_admin_full_access_uuids.retain(|u| normalize(u) != normalize(&uuid));
+    let access = current.remote_admin_full_access_by_instance.entry(instance_id).or_default();
+    access.retain(|u| normalize(u) != normalize(&uuid));
     if enabled {
-        current.remote_admin_full_access_uuids.push(uuid);
+        access.push(uuid);
     }
-    let updated = current.remote_admin_full_access_uuids.clone();
+    let updated = access.clone();
     settings::save(&state.settings_path(), &current).map_err(|e| e.to_string())?;
     Ok(updated)
 }
 
 #[tauri::command]
-pub async fn set_remote_admin_tunnel_enabled(state: State<'_, AppState>, enabled: bool) -> Result<(), String> {
+pub async fn set_remote_admin_tunnel_enabled(
+    state: State<'_, AppState>,
+    instance_id: String,
+    enabled: bool,
+) -> Result<Vec<String>, String> {
+    let instance = crate::instance::get_instance(&state.instances_dir(), &instance_id)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "That server instance no longer exists".to_string())?;
+    if instance.kind != crate::instance::InstanceKind::Server {
+        return Err("Mint Connect can only share server instances".to_string());
+    }
+
     let mut current = state.settings.lock().await;
-    current.remote_admin_tunnel_enabled = enabled;
-    settings::save(&state.settings_path(), &current).map_err(|e| e.to_string())
+    current.remote_admin_tunnel_enabled = false;
+    current.remote_admin_tunnel_instance_ids.retain(|id| id != &instance_id);
+    if enabled {
+        current.remote_admin_tunnel_instance_ids.push(instance_id);
+    }
+    let updated = current.remote_admin_tunnel_instance_ids.clone();
+    settings::save(&state.settings_path(), &current).map_err(|e| e.to_string())?;
+    Ok(updated)
 }
 
 #[tauri::command]
@@ -107,10 +126,18 @@ pub async fn set_server_domain(state: State<'_, AppState>, instance_id: String, 
     settings::save(&state.settings_path(), &current).map_err(|e| e.to_string())
 }
 
-/// This install's Mint Connect code - what an owner gives their admins.
+/// A server's Mint Connect code - what an owner gives its admins.
 #[tauri::command]
-pub fn get_tunnel_code(state: State<AppState>) -> Result<String, String> {
-    crate::tunnel::connection_code(&state.data_dir).map_err(|e| e.to_string())
+pub async fn get_tunnel_code(state: State<'_, AppState>, instance_id: String) -> Result<String, String> {
+    let instance = crate::instance::get_instance(&state.instances_dir(), &instance_id)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "That server instance no longer exists".to_string())?;
+    if instance.kind != crate::instance::InstanceKind::Server {
+        return Err("Mint Connect codes are only available for server instances".to_string());
+    }
+    let legacy_instance_id = state.settings.lock().await.remote_admin_tunnel_legacy_instance_id.clone();
+    crate::tunnel::connection_code(&state.data_dir, &instance_id, legacy_instance_id.as_deref())
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]

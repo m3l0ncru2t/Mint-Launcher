@@ -24,14 +24,15 @@ pub struct RunningInstance {
     pub account_username: Option<String>,
 }
 
-/// One admin's proven identity for the remote admin API (see
+/// One admin's proven identity for a server's remote admin API (see
 /// `remote_api.rs`) - created after a successful `joinServer`/`hasJoined`
-/// handshake confirms they own the account and it's currently an op on the
-/// shared instance. Opaque bearer tokens rather than anything JWT-like since
+/// handshake confirms they own the account and it's currently an op on that
+/// instance. Opaque bearer tokens rather than anything JWT-like since
 /// there's nothing that needs to be self-describing here - the session is
 /// only ever looked up in `AppState.remote_sessions`, never parsed.
 #[derive(Debug, Clone)]
 pub struct RemoteSession {
+    pub instance_id: String,
     pub uuid: String,
     pub username: String,
     pub expires_at: std::time::Instant,

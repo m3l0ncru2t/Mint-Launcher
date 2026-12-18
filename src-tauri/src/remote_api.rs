@@ -1,8 +1,8 @@
 //! The host-side remote admin API - lets a trusted admin's *own* Mint
 //! Launcher installation connect over the network (a private tunnel like
 //! Tailscale, never meant to be port-forwarded to the public internet) and
-//! see/manage the one server instance shared via Settings, exactly the same
-//! way this app's own local UI does.
+//! see/manage the server instance attached to that connection, exactly the
+//! same way this app's own local UI does.
 //!
 //! Authorization is tied to the server's own `ops.json` rather than a
 //! separate login system: an admin proves who they are via the same
@@ -15,8 +15,9 @@ use crate::commands;
 use crate::instance::{self, Instance};
 use crate::state::{AppState, RemoteSession};
 use axum::extract::ws::{Message, WebSocket};
-use axum::extract::{Multipart, Path, Query, State, WebSocketUpgrade};
+use axum::extract::{Multipart, Path, Query, Request, State, WebSocketUpgrade};
 use axum::http::{HeaderMap, StatusCode};
+use axum::middleware::{self, Next};
 use axum::response::Response;
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
@@ -27,7 +28,22 @@ use tower_http::cors::CorsLayer;
 
 type ApiError = (StatusCode, String);
 
-fn build_router(app: AppHandle) -> Router {
+tokio::task_local! {
+    static REMOTE_INSTANCE_ID: String;
+}
+
+async fn scope_instance(
+    State(instance_id): State<Option<String>>,
+    request: Request,
+    next: Next,
+) -> Response {
+    match instance_id {
+        Some(instance_id) => REMOTE_INSTANCE_ID.scope(instance_id, next.run(request)).await,
+        None => next.run(request).await,
+    }
+}
+
+fn build_router(app: AppHandle, instance_id: Option<String>) -> Router {
     Router::new()
         .route("/auth/login", post(login))
         .route("/instance", get(get_instance))
@@ -77,6 +93,7 @@ fn build_router(app: AppHandle) -> Router {
         .route("/restart/cancel", post(cancel_restart))
         .route("/kill", post(kill))
         .layer(CorsLayer::permissive())
+        .layer(middleware::from_fn_with_state(instance_id, scope_instance))
         .with_state(app)
 }
 
@@ -88,30 +105,88 @@ fn build_router(app: AppHandle) -> Router {
 /// already running just works.
 pub async fn run_supervisor(app: AppHandle) {
     let mut current: Option<(tokio::task::JoinHandle<()>, u16)> = None;
-    // The Mint Connect tunnel endpoint (see tunnel.rs), while it's switched
-    // on - independent of the port listener above, since it just forwards
-    // into it.
-    let mut tunnel: Option<iroh::Endpoint> = None;
-    let tunnel_port = std::sync::Arc::new(std::sync::atomic::AtomicU16::new(0));
+    let mut tunnels: HashMap<String, (iroh::Endpoint, tokio::task::JoinHandle<()>)> = HashMap::new();
     loop {
-        let (enabled, port, tunnel_wanted) = {
+        let (enabled, port, tunnel_instance_ids, legacy_instance_id) = {
             let state = app.state::<AppState>();
             let settings = state.settings.lock().await;
             (
                 settings.remote_admin_enabled,
                 settings.remote_admin_port,
-                settings.remote_admin_enabled && settings.remote_admin_tunnel_enabled,
+                if settings.remote_admin_enabled {
+                    settings.remote_admin_tunnel_instance_ids.clone()
+                } else {
+                    Vec::new()
+                },
+                settings.remote_admin_tunnel_legacy_instance_id.clone(),
             )
         };
 
-        tunnel_port.store(port, std::sync::atomic::Ordering::Relaxed);
-        if tunnel_wanted && tunnel.is_none() {
-            // A failure (no network yet, say) just retries on the next tick.
-            let data_dir = app.state::<AppState>().data_dir.clone();
-            tunnel = crate::tunnel::start_host(&data_dir, tunnel_port.clone()).await.ok();
-        } else if !tunnel_wanted {
-            if let Some(endpoint) = tunnel.take() {
+        let desired_tunnels: std::collections::HashSet<String> = tunnel_instance_ids.into_iter().collect();
+        let stopped_ids: Vec<String> = tunnels
+            .keys()
+            .filter(|id| !desired_tunnels.contains(*id))
+            .cloned()
+            .collect();
+        for id in stopped_ids {
+            if let Some((endpoint, api_task)) = tunnels.remove(&id) {
                 endpoint.close().await;
+                api_task.abort();
+            }
+        }
+
+        for instance_id in desired_tunnels {
+            if tunnels.contains_key(&instance_id) {
+                continue;
+            }
+            let state = app.state::<AppState>();
+            let instance = match instance::get_instance(&state.instances_dir(), &instance_id) {
+                Ok(Some(instance)) => instance,
+                Ok(None) => {
+                    eprintln!("Mint Connect: shared server instance {instance_id} no longer exists");
+                    continue;
+                }
+                Err(error) => {
+                    eprintln!("Mint Connect: couldn't load shared server instance {instance_id}: {error}");
+                    continue;
+                }
+            };
+            if instance.kind != instance::InstanceKind::Server {
+                eprintln!("Mint Connect: refusing to share non-server instance {instance_id}");
+                continue;
+            }
+
+            let listener = match tokio::net::TcpListener::bind("127.0.0.1:0").await {
+                Ok(listener) => listener,
+                Err(error) => {
+                    eprintln!("Mint Connect: couldn't bind the API for {instance_id}: {error}");
+                    continue;
+                }
+            };
+            let api_port = match listener.local_addr() {
+                Ok(address) => address.port(),
+                Err(error) => {
+                    eprintln!("Mint Connect: couldn't read the API port for {instance_id}: {error}");
+                    continue;
+                }
+            };
+            let api = build_router(app.clone(), Some(instance_id.clone()));
+            let api_instance_id = instance_id.clone();
+            let api_task = tokio::spawn(async move {
+                if let Err(error) = axum::serve(listener, api).await {
+                    eprintln!("Mint Connect: API for {api_instance_id} stopped: {error}");
+                }
+            });
+
+            let data_dir = state.data_dir.clone();
+            match crate::tunnel::start_host(&data_dir, &instance_id, api_port, legacy_instance_id.as_deref()).await {
+                Ok(endpoint) => {
+                    tunnels.insert(instance_id, (endpoint, api_task));
+                }
+                Err(error) => {
+                    api_task.abort();
+                    eprintln!("Mint Connect: couldn't start tunnel for {instance_id}: {error}");
+                }
             }
         }
 
@@ -136,7 +211,7 @@ pub async fn run_supervisor(app: AppHandle) {
         }
 
         if enabled && current.is_none() {
-            let router = build_router(app.clone());
+            let router = build_router(app.clone(), None);
             match tokio::net::TcpListener::bind(format!("0.0.0.0:{port}")).await {
                 Ok(listener) => {
                     let handle = tokio::spawn(async move {
@@ -181,6 +256,12 @@ async fn require_session(app: &AppHandle, headers: &HeaderMap) -> Result<RemoteS
         sessions.remove(token);
         return Err((StatusCode::UNAUTHORIZED, "Session expired - reconnect".to_string()));
     }
+    if REMOTE_INSTANCE_ID
+        .try_with(|instance_id| instance_id != &session.instance_id)
+        .unwrap_or(false)
+    {
+        return Err((StatusCode::UNAUTHORIZED, "This session belongs to a different shared server".to_string()));
+    }
     Ok(session)
 }
 
@@ -193,21 +274,30 @@ async fn require_session_token(app: &AppHandle, token: &str) -> Result<RemoteSes
     if session.expires_at < std::time::Instant::now() {
         return Err((StatusCode::UNAUTHORIZED, "Session expired".to_string()));
     }
+    if REMOTE_INSTANCE_ID
+        .try_with(|instance_id| instance_id != &session.instance_id)
+        .unwrap_or(false)
+    {
+        return Err((StatusCode::UNAUTHORIZED, "This session belongs to a different shared server".to_string()));
+    }
     Ok(session)
 }
 
-/// The one server instance currently shared over this API - v1 only ever
-/// supports sharing a single instance at a time (see `Settings.
-/// remote_admin_instance_id`).
+/// The server instance attached to this API listener. A Mint Connect listener
+/// is scoped to one instance; the direct VPN/LAN listener uses the selected
+/// instance in settings.
 async fn shared_instance(app: &AppHandle) -> Result<(Instance, String), ApiError> {
     let state = app.state::<AppState>();
-    let instance_id = state
-        .settings
-        .lock()
-        .await
-        .remote_admin_instance_id
+    let settings = state.settings.lock().await;
+    let scoped_instance_id = REMOTE_INSTANCE_ID.try_with(Clone::clone).ok();
+    let instance_id = scoped_instance_id
         .clone()
+        .or_else(|| settings.remote_admin_instance_id.clone())
         .ok_or((StatusCode::SERVICE_UNAVAILABLE, "No server is shared for remote admin".to_string()))?;
+    if scoped_instance_id.is_some() && !settings.remote_admin_tunnel_instance_ids.contains(&instance_id) {
+        return Err((StatusCode::SERVICE_UNAVAILABLE, "This server is no longer shared through Mint Connect".to_string()));
+    }
+    drop(settings);
     let inst = instance::get_instance(&state.instances_dir(), &instance_id)
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
         .ok_or((StatusCode::NOT_FOUND, "The shared instance no longer exists".to_string()))?;
@@ -254,7 +344,7 @@ struct LoginResponse {
 }
 
 async fn login(State(app): State<AppHandle>, Json(body): Json<LoginRequest>) -> Result<Json<LoginResponse>, ApiError> {
-    let (inst, _) = shared_instance(&app).await?;
+    let (inst, instance_id) = shared_instance(&app).await?;
     let state = app.state::<AppState>();
 
     let uuid = has_joined(&state.http, &body.username, &body.server_id)
@@ -273,6 +363,7 @@ async fn login(State(app): State<AppHandle>, Json(body): Json<LoginRequest>) -> 
     state.remote_sessions.lock().await.insert(
         token.clone(),
         RemoteSession {
+            instance_id,
             uuid: uuid.clone(),
             username: body.username.clone(),
             expires_at: std::time::Instant::now() + std::time::Duration::from_secs(6 * 3600),
@@ -886,21 +977,26 @@ async fn send_command(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Whether the owner handed *this* admin full access (see `Settings.
-/// remote_admin_full_access_uuids`) and they're still an op on the shared
-/// server - checked per request rather than baked into the session, so
-/// revoking either one takes effect immediately for an already-connected
-/// admin without restarting the API or waiting out their session.
+/// Whether the owner handed *this* admin full access on this server and
+/// they're still an op on it - checked per request so revoking either one
+/// takes effect immediately without restarting the API or waiting out their
+/// session.
 async fn has_full_access(app: &AppHandle, session: &RemoteSession) -> bool {
     let normalize = |u: &str| u.replace('-', "").to_lowercase();
     let state = app.state::<AppState>();
-    let granted = state
-        .settings
-        .lock()
-        .await
-        .remote_admin_full_access_uuids
-        .iter()
-        .any(|u| normalize(u) == normalize(&session.uuid));
+    let settings = state.settings.lock().await;
+    let granted = settings
+        .remote_admin_full_access_by_instance
+        .get(&session.instance_id)
+        .map(|uuids| uuids.iter().any(|u| normalize(u) == normalize(&session.uuid)))
+        .unwrap_or_else(|| {
+            settings.remote_admin_instance_id.as_deref() == Some(session.instance_id.as_str())
+                && settings
+                    .remote_admin_full_access_uuids
+                    .iter()
+                    .any(|u| normalize(u) == normalize(&session.uuid))
+        });
+    drop(settings);
     if !granted {
         return false;
     }
