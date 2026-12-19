@@ -632,7 +632,16 @@ async fn upload_mod(
         if data.len() > MAX_MOD_UPLOAD_BYTES {
             return Err((StatusCode::PAYLOAD_TOO_LARGE, "Mod file is too large".to_string()));
         }
-        std::fs::write(&dest, &data).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+        // Temp file + rename, never an in-place overwrite: a running server keeps the old jar's
+        // inode open, and truncating it under the JVM makes later class loads (including the
+        // ones run during shutdown) fail with "Failed to load class file", which aborts the stop
+        // before players/chunks are saved.
+        let tmp = dest.with_file_name(format!(".{}.tmp", file_name));
+        std::fs::write(&tmp, &data).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+        if let Err(e) = std::fs::rename(&tmp, &dest) {
+            let _ = std::fs::remove_file(&tmp);
+            return Err((StatusCode::INTERNAL_SERVER_ERROR, e.to_string()));
+        }
         wrote_one = true;
         uploaded.push(file_name);
     }
