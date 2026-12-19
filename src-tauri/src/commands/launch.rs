@@ -411,6 +411,39 @@ async fn list_via_rcon(game_dir: &std::path::Path) -> Option<(u32, u32, Vec<Stri
     parse_list_response(&response)
 }
 
+#[derive(Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ServerPlayerCount {
+    online: u32,
+    max: u32,
+}
+
+#[tauri::command]
+pub async fn get_server_player_count(
+    state: State<'_, AppState>,
+    instance_id: String,
+) -> Result<Option<ServerPlayerCount>, String> {
+    let inst = instance::get_instance(&state.instances_dir(), &instance_id)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "Instance not found".to_string())?;
+    if inst.kind != InstanceKind::Server {
+        return Err("Player counts are only available for server instances".to_string());
+    }
+    if !state.running_instances.lock().await.contains_key(&instance_id) {
+        return Ok(None);
+    }
+
+    let game_dir = inst.game_dir(&state.instances_dir());
+    let (online, max, _) = match list_via_stdin(&state, &game_dir, &instance_id).await {
+        Some(v) => v,
+        None => list_via_rcon(&game_dir)
+            .await
+            .ok_or_else(|| "Console access isn't available for this server".to_string())?,
+    };
+
+    Ok(Some(ServerPlayerCount { online, max }))
+}
+
 #[tauri::command]
 pub async fn list_online_players(
     state: State<'_, AppState>,

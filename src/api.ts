@@ -33,6 +33,7 @@ import type {
   RunningInstance,
   ServerDetection,
   ServerEntry,
+  ServerPlayerCount,
   ServerStatus,
   ShaderPackList,
   Settings,
@@ -227,6 +228,8 @@ export const api = {
   listOnlinePlayers: (instanceId: string) => invoke<ServerStatus>("list_online_players", { instanceId }),
 
   getServerTps: (instanceId: string) => invoke<TpsInfo | null>("get_server_tps", { instanceId }),
+  getServerPlayerCount: (instanceId: string) =>
+    invoke<ServerPlayerCount | null>("get_server_player_count", { instanceId }),
   getClientActivity: (instanceId: string) => invoke<ClientActivity>("get_client_activity", { instanceId }),
 
   updateInstanceSettings: (

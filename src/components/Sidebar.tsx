@@ -6,11 +6,19 @@ import { ACTIVE_STAGES } from "./InstanceDetail";
 import { InstanceIcon } from "./InstanceIcon";
 import { PlayerAvatar } from "./PlayerAvatar";
 import { RemoteServerIcon } from "./RemoteServerIcon";
-import type { GameProfile, Instance, LaunchProgressEvent, RemoteServerLink, RunningInstance } from "../types";
+import type {
+  GameProfile,
+  Instance,
+  LaunchProgressEvent,
+  RemoteServerLink,
+  RunningInstance,
+  ServerInstanceStats,
+} from "../types";
 
 interface Props {
   instances: Instance[];
   runningByInstance: Record<string, RunningInstance>;
+  serverStatsByInstance: Record<string, ServerInstanceStats>;
   progressByInstance: Record<string, LaunchProgressEvent>;
   selectedId: string | null;
   onSelect: (id: string) => void;
@@ -22,6 +30,7 @@ interface Props {
   onReorder: (orderedIds: string[]) => void;
   onOpenInstanceSettings: (instance: Instance) => void;
   remoteServers: RemoteServerLink[];
+  remoteServerStatsById: Record<string, ServerInstanceStats>;
   selectedRemoteId: string | null;
   onSelectRemote: (id: string) => void;
   onImportRemoteServer: () => void;
@@ -34,6 +43,7 @@ interface Props {
 export function Sidebar({
   instances,
   runningByInstance,
+  serverStatsByInstance,
   progressByInstance,
   selectedId,
   onSelect,
@@ -45,6 +55,7 @@ export function Sidebar({
   onReorder,
   onOpenInstanceSettings,
   remoteServers,
+  remoteServerStatsById,
   selectedRemoteId,
   onSelectRemote,
   onImportRemoteServer,
@@ -147,6 +158,7 @@ export function Sidebar({
           ) : (
             <div className="instance-row-meta">{inst.versionId}</div>
           )}
+          {inst.kind === "server" && running && <ServerStats stats={serverStatsByInstance[inst.id]} />}
         </div>
         <button
           className="icon-btn"
@@ -209,6 +221,7 @@ export function Sidebar({
               <div className="instance-row-meta">
                 {link.nodeId ? `${link.versionId} · ${link.loader}` : `${link.host}:${link.port}`}
               </div>
+              <ServerStats stats={remoteServerStatsById[link.id]} />
             </div>
           </div>
         ))}
@@ -260,6 +273,33 @@ export function Sidebar({
           ⚙
         </button>
       </div>
+    </div>
+  );
+}
+
+function ServerStats({ stats }: { stats?: ServerInstanceStats }) {
+  if (!stats) return null;
+  const values: { text: string; title: string }[] = [];
+  if (stats.online !== null && stats.max !== null) {
+    values.push({ text: `${stats.online}/${stats.max}`, title: `${stats.online} of ${stats.max} players` });
+  }
+  if (stats.tps !== null) values.push({ text: `${stats.tps.toFixed(1)} TPS`, title: "Ticks per second" });
+  if (stats.memoryMb !== null) {
+    const memory =
+      stats.memoryMb >= 1024 ? `${(stats.memoryMb / 1024).toFixed(1)} GB` : `${stats.memoryMb} MB`;
+    values.push({ text: memory, title: "Server process memory" });
+  }
+  if (stats.cpuPercent !== null) {
+    values.push({ text: `${stats.cpuPercent.toFixed(0)}% CPU`, title: "Server process CPU usage" });
+  }
+  if (values.length === 0) return null;
+  return (
+    <div className="instance-row-server-stats" title="Live server stats">
+      {values.map((value, index) => (
+        <span key={index} title={value.title}>
+          {value.text}
+        </span>
+      ))}
     </div>
   );
 }

@@ -204,6 +204,19 @@ export interface TpsInfo {
   mspt: number;
 }
 
+export interface ServerPlayerCount {
+  online: number;
+  max: number;
+}
+
+export interface ServerInstanceStats {
+  online: number | null;
+  max: number | null;
+  tps: number | null;
+  memoryMb: number | null;
+  cpuPercent: number | null;
+}
+
 export interface ProcessStats {
   cpuPercent: number;
   memoryMb: number;

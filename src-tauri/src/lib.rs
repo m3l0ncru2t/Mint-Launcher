@@ -204,6 +204,7 @@ pub fn run() {
             commands::launch::kill_instance,
             commands::launch::send_instance_command,
             commands::launch::list_online_players,
+            commands::launch::get_server_player_count,
             commands::launch::get_server_tps,
             commands::launch::list_running_instances,
             commands::launch::get_process_stats,

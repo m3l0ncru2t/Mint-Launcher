@@ -18,6 +18,8 @@ import { SettingsDialog } from "./components/SettingsDialog";
 import { UpdateBanner } from "./components/UpdateBanner";
 import { AppStatusBar } from "./components/AppStatusBar";
 import { BACKGROUND_THEMES } from "./themes";
+import { setVisibleInterval } from "./lib/visibleInterval";
+import { remoteApi } from "./remoteApi";
 import type {
   GameProfile,
   Instance,
@@ -28,6 +30,7 @@ import type {
   RemoteServerLink,
   RestartCountdownEvent,
   RunningInstance,
+  ServerInstanceStats,
   Settings,
 } from "./types";
 
@@ -57,6 +60,7 @@ export default function App() {
     spaciousInstanceView: false,
   });
   const [remoteServers, setRemoteServers] = useState<RemoteServerLink[]>([]);
+  const [remoteServerStatsById, setRemoteServerStatsById] = useState<Record<string, ServerInstanceStats>>({});
   const [selectedRemoteId, setSelectedRemoteId] = useState<string | null>(null);
   const [showCreate, setShowCreate] = useState(false);
   const [showCreateServer, setShowCreateServer] = useState(false);
@@ -74,6 +78,7 @@ export default function App() {
   const [progressByInstance, setProgressByInstance] = useState<Record<string, LaunchProgressEvent>>({});
   const [logsByInstance, setLogsByInstance] = useState<Record<string, string[]>>({});
   const [runningByInstance, setRunningByInstance] = useState<Record<string, RunningInstance>>({});
+  const [serverStatsByInstance, setServerStatsByInstance] = useState<Record<string, ServerInstanceStats>>({});
   const [restartCountdownByInstance, setRestartCountdownByInstance] = useState<Record<string, number | null>>({});
 
   useEffect(() => {
@@ -154,6 +159,114 @@ export default function App() {
       unlistenRunning.then((f) => f());
     };
   }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    let polling = false;
+    const runningServers = instances.filter((instance) => instance.kind === "server" && runningByInstance[instance.id]);
+    const runningIds = new Set(runningServers.map((instance) => instance.id));
+
+    setServerStatsByInstance((previous) =>
+      Object.fromEntries(Object.entries(previous).filter(([id]) => runningIds.has(id))),
+    );
+
+    async function poll() {
+      if (cancelled || polling || document.hidden) return;
+      polling = true;
+      try {
+        const stats = await Promise.all(
+          runningServers.map(async (instance) => {
+            const pid = runningByInstance[instance.id].pid;
+            const [process, tps, players] = await Promise.all([
+              api.getProcessStats(pid).catch(() => null),
+              api.getServerTps(instance.id).catch(() => null),
+              api.getServerPlayerCount(instance.id).catch(() => null),
+            ]);
+            return [
+              instance.id,
+              {
+                online: players?.online ?? null,
+                max: players?.max ?? null,
+                tps: tps?.tps ?? null,
+                memoryMb: process?.memoryMb ?? null,
+                cpuPercent: process?.cpuPercent ?? null,
+              },
+            ] as const;
+          }),
+        );
+        if (!cancelled) {
+          setServerStatsByInstance((previous) => ({
+            ...Object.fromEntries(Object.entries(previous).filter(([id]) => runningIds.has(id))),
+            ...Object.fromEntries(stats),
+          }));
+        }
+      } finally {
+        polling = false;
+      }
+    }
+
+    poll();
+    const stopInterval = setVisibleInterval(poll, 15_000);
+    return () => {
+      cancelled = true;
+      stopInterval();
+    };
+  }, [instances, runningByInstance]);
+
+  useEffect(() => {
+    let cancelled = false;
+    let polling = false;
+    const remoteIds = new Set(remoteServers.map((link) => link.id));
+
+    setRemoteServerStatsById((previous) =>
+      Object.fromEntries(Object.entries(previous).filter(([id]) => remoteIds.has(id))),
+    );
+
+    async function poll() {
+      if (cancelled || polling || document.hidden) return;
+      polling = true;
+      try {
+        const stats = await Promise.all(
+          remoteServers.map(async (link) => {
+            const api = remoteApi(link, (token) => updateRemoteServer({ ...link, token }));
+            const status = await api.getStatus().catch(() => null);
+            if (!status?.running) {
+              return [link.id, { online: null, max: null, tps: null, memoryMb: null, cpuPercent: null }] as const;
+            }
+            const [process, players] = await Promise.all([
+              api.getStats().catch(() => null),
+              api.getPlayers().catch(() => null),
+            ]);
+            return [
+              link.id,
+              {
+                online: players?.online ?? null,
+                max: players?.max ?? null,
+                tps: process?.tps ?? null,
+                memoryMb: process?.memoryMb ?? null,
+                cpuPercent: process?.cpuPercent ?? null,
+              },
+            ] as const;
+          }),
+        );
+        if (!cancelled) {
+          setRemoteServerStatsById((previous) => ({
+            ...Object.fromEntries(Object.entries(previous).filter(([id]) => remoteIds.has(id))),
+            ...Object.fromEntries(stats),
+          }));
+        }
+      } finally {
+        polling = false;
+      }
+    }
+
+    poll();
+    const stopInterval = setVisibleInterval(poll, 15_000);
+    return () => {
+      cancelled = true;
+      stopInterval();
+    };
+  }, [remoteServers]);
 
   useEffect(() => {
     let cancelled = false;
@@ -286,6 +399,7 @@ export default function App() {
       <Sidebar
         instances={instances}
         runningByInstance={runningByInstance}
+        serverStatsByInstance={serverStatsByInstance}
         progressByInstance={progressByInstance}
         selectedId={selectedId}
         onSelect={selectLocal}
@@ -297,6 +411,7 @@ export default function App() {
         onReorder={handleReorder}
         onOpenInstanceSettings={setInstanceSettingsFor}
         remoteServers={remoteServers}
+        remoteServerStatsById={remoteServerStatsById}
         selectedRemoteId={selectedRemoteId}
         onSelectRemote={selectRemote}
         onImportRemoteServer={() => setShowImportRemoteServer(true)}

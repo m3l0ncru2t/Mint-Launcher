@@ -291,6 +291,17 @@ button {
   color: var(--text-2);
 }
 
+.instance-row-server-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 7px;
+  margin-top: 2px;
+  color: var(--text-2);
+  font-size: 9px;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+}
+
 .instance-row-running {
   display: flex;
   align-items: center;
