@@ -357,6 +357,18 @@ button {
   align-items: stretch;
 }
 
+/* With the server buttons shown too, keep the footer about two buttons tall
+   and scroll the rest, so the instance list keeps its room. */
+.sidebar-footer-actions.scrollable {
+  max-height: 96px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.sidebar-footer-actions.scrollable > * {
+  flex-shrink: 0;
+}
+
 .new-instance-btn {
   flex: 1;
   padding: 9px;

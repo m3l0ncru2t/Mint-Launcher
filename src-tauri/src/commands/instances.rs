@@ -1901,6 +1901,55 @@ pub fn set_server_automation(
     Ok(inst)
 }
 
+/// Saves a server's "sleep when empty" settings and applies them (see
+/// `crate::sleep`).
+#[tauri::command]
+pub async fn set_server_sleep(
+    state: State<'_, AppState>,
+    id: String,
+    settings: crate::sleep::SleepSettings,
+) -> Result<Instance, String> {
+    let mut inst = resolve_instance(&state, &id)?;
+    if inst.kind != InstanceKind::Server {
+        return Err("This isn't a server instance".to_string());
+    }
+    let game_dir = inst.game_dir(&state.instances_dir());
+    let running = state.running_instances.lock().await.contains_key(&id)
+        || crate::sleep::find_server_pid(&state, &game_dir).await.is_some();
+    let was = inst.sleep.clone();
+    let mut s = settings;
+    if s.public_port == 0 {
+        s.public_port = if was.public_port != 0 {
+            was.public_port
+        } else {
+            crate::minecraft::server_properties::read_properties(&game_dir)
+                .get("server-port")
+                .and_then(|p| p.parse().ok())
+                .unwrap_or(25565)
+        };
+    }
+    if s.public_port == s.backend() {
+        return Err("The public and internal ports must be different".to_string());
+    }
+    s.sleep_after_secs = s.sleep_after_secs.clamp(30, 24 * 3600);
+    s.minimum_online_secs = s.minimum_online_secs.min(24 * 3600);
+    s.hold_secs = s.hold_secs.clamp(5, 60);
+    if running && s.enabled != was.enabled {
+        return Err(if s.enabled {
+            "Stop the server first: sleep takes over its port, so it has to be off while you turn this on".to_string()
+        } else {
+            "Stop the server first, then turn sleep off".to_string()
+        });
+    }
+    if running && s.enabled && (s.public_port != was.public_port || s.backend() != was.backend()) {
+        return Err("Stop the server before changing its ports".to_string());
+    }
+    inst.sleep = s;
+    inst.save(&state.instances_dir()).map_err(|e| e.to_string())?;
+    crate::sleep::apply(&state, &inst, was.enabled).await.map_err(|e| e.to_string())?;
+    Ok(inst)
+}
+
 #[tauri::command(async)]
 pub fn get_admin_log(state: State<AppState>, limit: Option<usize>) -> Vec<crate::admin_log::LogEntry> {
     crate::admin_log::read(&state.data_dir, limit.unwrap_or(1000).min(5000))

@@ -227,7 +227,7 @@ export function Sidebar({
         ))}
       </div>
 
-      <div className="sidebar-footer-actions">
+      <div className={`sidebar-footer-actions${showServerEntryPoints ? " scrollable" : ""}`}>
         <button className="new-instance-btn" onClick={onNewInstance}>
           + New Instance
         </button>

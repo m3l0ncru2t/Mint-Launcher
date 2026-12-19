@@ -122,6 +122,9 @@ pub struct Instance {
     /// `server_automation::handle_exit`).
     #[serde(default)]
     pub auto_restart_on_crash: bool,
+    /// Server only: sleep when empty (see `crate::sleep`).
+    #[serde(default)]
+    pub sleep: crate::sleep::SleepSettings,
 }
 
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -341,6 +344,7 @@ pub fn create_instance(
         external_dir: None,
         restart_schedule: RestartSchedule::default(),
         auto_restart_on_crash: false,
+        sleep: Default::default(),
     };
     instance.save(instances_root)?;
 

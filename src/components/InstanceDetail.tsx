@@ -8,6 +8,7 @@ import { InstanceIcon } from "./InstanceIcon";
 import { PlayerAvatar } from "./PlayerAvatar";
 import { ServersDialog } from "./ServersDialog";
 import { nextScheduledRestart, ServerScheduleDialog } from "./ServerScheduleDialog";
+import { ServerSleepDialog } from "./ServerSleepDialog";
 import type { ClientActivity, Instance, LaunchProgressEvent, ProcessStats, RunningInstance, TpsInfo } from "../types";
 import { setVisibleInterval } from "../lib/visibleInterval";
 import { useUptime } from "../lib/uptime";
@@ -171,6 +172,7 @@ export function InstanceDetail({
   const [starting, setStarting] = useState(false);
   const [showServers, setShowServers] = useState(false);
   const [showSchedule, setShowSchedule] = useState(false);
+  const [showSleep, setShowSleep] = useState(false);
   const [serverCount, setServerCount] = useState(0);
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
@@ -521,6 +523,15 @@ export function InstanceDetail({
               Schedule
             </button>
           )}
+          {isServer && (
+            <button
+              className="ghost-btn"
+              onClick={() => setShowSleep(true)}
+              title="Shut the server down while nobody is on, and start it when someone joins"
+            >
+              {instance.sleep?.enabled ? "Sleep: on" : "Sleep"}
+            </button>
+          )}
           {!isServer && (
             <button className="servers-btn" onClick={() => setShowServers(true)}>
               Servers{serverCount > 0 ? ` (${serverCount})` : ""}
@@ -783,6 +794,10 @@ export function InstanceDetail({
           </>
         )}
       </div>
+
+      {isServer && showSleep && (
+        <ServerSleepDialog instance={instance} onClose={() => setShowSleep(false)} onSaved={onChanged} />
+      )}
 
       {isServer && showSchedule && (
         <ServerScheduleDialog instance={instance} onClose={() => setShowSchedule(false)} onSaved={onChanged} />

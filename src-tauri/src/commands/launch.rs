@@ -1031,6 +1031,23 @@ async fn do_launch_server(app: &tauri::AppHandle, state: &AppState, inst: &insta
         .collect();
     // A leftover flag from an earlier run must not swallow this run's crash.
     state.stop_requested.lock().await.remove(instance_id);
+    if inst.sleep.enabled {
+        let mut cmd = vec![java_path.to_string_lossy().into_owned(), format!("-Xmx{}M", inst.memory_mb)];
+        cmd.extend(extra_jvm_args.iter().cloned());
+        match &target {
+            server_launch::ServerJvmTarget::Jar(jar) => {
+                cmd.push("-jar".to_string());
+                cmd.push(jar.to_string_lossy().into_owned());
+            }
+            server_launch::ServerJvmTarget::Classpath { classpath, main_class } => {
+                cmd.push("-cp".to_string());
+                cmd.push(std::env::join_paths(classpath)?.to_string_lossy().into_owned());
+                cmd.push(main_class.clone());
+            }
+        }
+        cmd.push("nogui".to_string());
+        return crate::sleep::launch(app, state, inst, cmd).await;
+    }
     let started = std::time::SystemTime::now();
     let exit_code = server_launch::spawn_and_stream_server(
         app,

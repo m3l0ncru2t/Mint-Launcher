@@ -221,7 +221,7 @@ impl AppState {
                 // No exit code for a process Mint didn't spawn (or adopted
                 // after restarting) - judge from its crash reports/log.
                 let inst = crate::instance::get_instance(&state.instances_dir(), &instance_id).ok().flatten();
-                if let Some(inst) = inst.filter(|i| i.auto_restart_on_crash) {
+                if let Some(inst) = inst.filter(|i| i.auto_restart_on_crash && !i.sleep.enabled) {
                     let game_dir = inst.game_dir(&state.instances_dir());
                     let crashed = tokio::task::spawn_blocking(move || crate::server_automation::looks_like_crash(&game_dir))
                         .await
@@ -262,7 +262,7 @@ fn reconcile_running_instances(data_dir: &Path) -> HashMap<String, RunningInstan
 }
 
 #[cfg(unix)]
-fn pid_is_alive(pid: u32) -> bool {
+pub(crate) fn pid_is_alive(pid: u32) -> bool {
     // Signal 0 does nothing to the target process - it only checks whether
     // sending a real signal to it *would* succeed, i.e. whether it exists.
     std::process::Command::new("kill")
@@ -273,7 +273,7 @@ fn pid_is_alive(pid: u32) -> bool {
 }
 
 #[cfg(windows)]
-fn pid_is_alive(pid: u32) -> bool {
+pub(crate) fn pid_is_alive(pid: u32) -> bool {
     use std::os::windows::process::CommandExt;
     // Without CREATE_NO_WINDOW, spawning a console program like tasklist
     // from a windowed (non-console) app briefly flashes a cmd window - this

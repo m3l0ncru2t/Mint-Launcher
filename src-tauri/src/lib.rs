@@ -13,6 +13,7 @@ mod remote_api;
 mod server_automation;
 mod server_instance;
 mod settings;
+mod sleep;
 mod state;
 mod tunnel;
 
@@ -57,6 +58,7 @@ pub fn run() {
             tauri::async_runtime::spawn(AppState::watch_for_dead_instances(app.handle().clone()));
             tauri::async_runtime::spawn(remote_api::run_supervisor(app.handle().clone()));
             tauri::async_runtime::spawn(server_automation::run_scheduler(app.handle().clone()));
+            tauri::async_runtime::spawn(sleep::run_watcher(app.handle().clone()));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -73,6 +75,7 @@ pub fn run() {
             commands::instances::list_screenshots,
             commands::instances::get_mod_groups,
             commands::instances::set_server_automation,
+            commands::instances::set_server_sleep,
             commands::instances::get_admin_log,
             commands::instances::clear_admin_log,
             commands::instances::save_mod_groups,

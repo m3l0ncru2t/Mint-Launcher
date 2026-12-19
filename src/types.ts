@@ -76,6 +76,22 @@ export interface Instance {
   restartSchedule: RestartSchedule;
   /** Server only: start it again by itself if it crashes. */
   autoRestartOnCrash: boolean;
+  /** Server only: sleep when empty (lazymc). */
+  sleep: SleepSettings;
+}
+
+export interface SleepSettings {
+  enabled: boolean;
+  sleepAfterSecs: number;
+  minimumOnlineSecs: number;
+  /** 0 = use the server's current port. */
+  publicPort: number;
+  /** 0 = public port + 10000. */
+  backendPort: number;
+  motdSleeping: string;
+  holdSecs: number;
+  wakeWhitelist: boolean;
+  realIps: boolean;
 }
 
 export interface RestartSchedule {
