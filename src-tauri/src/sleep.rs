@@ -144,7 +144,7 @@ fn render_config(inst: &Instance, s: &SleepSettings, game_dir: &Path, start_sh: 
          freeze_process = false\nwake_on_start = false\nwake_on_crash = false\n\
          start_timeout = 300\nstop_timeout = 150\nsend_proxy_v2 = {proxy}\nwake_whitelist = {ww}\n\n\
          [time]\nsleep_after = {after}\nminimum_online_time = {min}\n\n\
-         [motd]\nsleeping = {sleeping}\nstarting = {starting}\nstopping = {stopping}\nfrom_server = true\n\n\
+         [motd]\nsleeping = {sleeping}\nstarting = {starting}\nstopping = {stopping}\nfrom_server = false\n\n\
          [join]\nmethods = [\"hold\", \"kick\"]\n\n\
          [join.kick]\nstarting = {kick_start}\nstopping = {kick_stop}\n\n\
          [join.hold]\ntimeout = {hold}\n\n\
