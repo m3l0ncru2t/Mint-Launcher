@@ -215,9 +215,12 @@ fn write_files(state: &AppState, inst: &Instance, start_cmd: Option<&[String]>) 
     let mut changed = write_if_changed(&bin, LAZYMC_BIN, Some(0o755))?;
     if let Some(cmd) = start_cmd {
         let script = format!(
-            "#!/bin/sh\n# Written by Mint Launcher: how lazymc starts \"{}\".\ncd {} || exit 1\nexec {}\n",
+            "#!/bin/sh\n# Written by Mint Launcher: how lazymc starts \"{}\".\ncd {} || exit 1\n\
+             # The server's own pre-start step (e.g. updating a mod while it was asleep); it can't stop the start.\n\
+             if [ -f ./prestart.sh ]; then MINT_JAVA={} sh ./prestart.sh || true; fi\nexec {}\n",
             inst.name.replace('\n', " "),
             sh_quote(&game_dir.to_string_lossy()),
+            sh_quote(cmd.first().map(|s| s.as_str()).unwrap_or("java")),
             cmd.iter().map(|a| sh_quote(a)).collect::<Vec<_>>().join(" ")
         );
         changed |= write_if_changed(&start_sh, script.as_bytes(), Some(0o755))?;
