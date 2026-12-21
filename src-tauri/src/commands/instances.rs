@@ -1156,6 +1156,52 @@ pub async fn install_mod(
     .map_err(|e| e.to_string())
 }
 
+/// One of our own mods from its GitHub releases ("minty": the Minty client, "mintless": the Mintless pack mod), into
+/// this instance's mods folder, replacing any older copy. Only these two fixed downloads: the frontend can't pass a URL.
+#[tauri::command]
+pub async fn install_minty_mod(state: State<'_, AppState>, id: String, which: String) -> Result<String, String> {
+    let (url, file, prefix, title) = match which.as_str() {
+        "minty" => ("https://github.com/mintymcflir/Minty-client/releases/latest/download/minty-client-public.jar", "minty-client-public.jar", "minty-client", "Minty Client"),
+        "mintless" => ("https://github.com/mintymcflir/Mintless-releases/releases/latest/download/mintless.jar", "mintless.jar", "mintless", "Mintless"),
+        _ => return Err("Unknown download".into()),
+    };
+    let inst = resolve_instance(&state, &id)?;
+    if inst.loader != crate::instance::ModLoader::Fabric {
+        return Err(format!("{title} needs a Fabric instance."));
+    }
+    let dir = inst.mods_dir(&state.instances_dir());
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let resp = state.http.get(url).send().await.map_err(|e| e.to_string())?;
+    if !resp.status().is_success() {
+        return Err(format!("Download failed: {}", resp.status()));
+    }
+    let bytes = resp.bytes().await.map_err(|e| e.to_string())?;
+    if bytes.len() < 4 || &bytes[..2] != b"PK" {
+        return Err("The download wasn't a mod jar.".into());
+    }
+    let tmp = dir.join(format!(".{file}.part"));
+    std::fs::write(&tmp, &bytes).map_err(|e| e.to_string())?;
+    if let Ok(entries) = std::fs::read_dir(&dir) {
+        for e in entries.flatten() {
+            let name = e.file_name().to_string_lossy().to_lowercase();
+            if name.starts_with(prefix) && (name.ends_with(".jar") || name.ends_with(".jar.disabled")) {
+                let _ = std::fs::remove_file(e.path());
+            }
+        }
+    }
+    std::fs::rename(&tmp, dir.join(file)).map_err(|e| e.to_string())?;
+    let mut msg = format!("Installed {title}");
+    if which == "minty" {
+        // Minty needs Fabric API (Mintless carries its own)
+        let _ = crate::minecraft::modrinth::install_mod(&state.http, &dir, &inst.version_id, inst.loader.modrinth_loader(), "fabric-api", None).await;
+        msg.push_str(" (and Fabric API)");
+    }
+    if inst.version_id != "26.3" {
+        msg.push_str(&format!(". Note: it's made for Minecraft 26.3, this instance is {}", inst.version_id));
+    }
+    Ok(msg)
+}
+
 /// A mod's versions for this instance's loader, newest first - just the ones for its Minecraft version
 /// unless `all_game_versions`.
 #[tauri::command]

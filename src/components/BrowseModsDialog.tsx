@@ -74,6 +74,20 @@ export function BrowseModsDialog({ instanceId, onClose, onInstalled }: Props) {
       });
   }
 
+  async function handleMinty(which: "minty" | "mintless") {
+    setInstalling(which);
+    setError(null);
+    try {
+      const message = await api.installMintyMod(instanceId, which);
+      setInstalledMsg((prev) => ({ ...prev, [which]: message }));
+      onInstalled();
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setInstalling(null);
+    }
+  }
+
   async function handleInstall(projectId: string) {
     setInstalling(projectId);
     setError(null);
@@ -98,6 +112,18 @@ export function BrowseModsDialog({ instanceId, onClose, onInstalled }: Props) {
         </button>
         <h3>Browse Mods</h3>
         <div className="subtitle">Mods compatible with this instance's version and loader.</div>
+
+        <div className="minty-quick-installs">
+          {(["minty", "mintless"] as const).map((w) => (
+            <button key={w} className="primary-btn small" disabled={installing !== null} onClick={() => handleMinty(w)}
+              title={w === "minty" ? "Download the newest Minty Client from GitHub into this instance" : "Download the newest Mintless mod (for the Mintless server) from GitHub into this instance"}>
+              {installing === w ? "Installing…" : w === "minty" ? "Install Minty Client" : "Install Mintless"}
+            </button>
+          ))}
+          {(installedMsg["minty"] || installedMsg["mintless"]) && (
+            <span className="subtitle">{[installedMsg["minty"], installedMsg["mintless"]].filter(Boolean).join(" · ")}</span>
+          )}
+        </div>
 
         <div className="form-field">
           <input

@@ -148,6 +148,7 @@ export const api = {
     invoke<ModSearchPage>("search_mods", { id, query, offset }),
 
   // versionId: a specific version (or the one to switch to); omitted = latest compatible.
+  installMintyMod: (id: string, which: "minty" | "mintless") => invoke<string>("install_minty_mod", { id, which }),
   installMod: (id: string, projectId: string, versionId?: string) =>
     invoke<InstallSummary>("install_mod", { id, projectId, versionId: versionId ?? null }),
 

@@ -3105,3 +3105,12 @@ button {
     padding: 14px 16px;
   }
 }
+
+/* Browse Mods: the Minty Client / Mintless quick installs */
+.minty-quick-installs {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: 4px 0 10px;
+}

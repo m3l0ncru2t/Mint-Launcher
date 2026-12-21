@@ -109,6 +109,7 @@ pub fn run() {
             commands::instances::apply_mod_update,
             commands::instances::search_mods,
             commands::instances::install_mod,
+            commands::instances::install_minty_mod,
             commands::instances::list_mod_versions,
             commands::instances::get_mod_info,
             commands::instances::list_resourcepacks,
