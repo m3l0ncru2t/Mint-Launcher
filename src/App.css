@@ -1223,6 +1223,12 @@ button {
   word-break: break-word;
 }
 
+/* Lines scrolled out of view skip layout and paint (a busy console is thousands of them). */
+.log-console > div {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 17px;
+}
+
 .file-viewer-body {
   height: 50vh;
   max-height: 480px;

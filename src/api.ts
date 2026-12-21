@@ -178,7 +178,9 @@ export const api = {
 
   listLogFiles: (id: string) => invoke<LogEntry[]>("list_log_files", { id }),
 
-  readLogFile: (id: string, fileName: string) => invoke<string>("read_log_file", { id, fileName }),
+  // maxBytes: only the log's last this-many bytes (the console/chat tails); default is the full 4MB cap.
+  readLogFile: (id: string, fileName: string, maxBytes?: number) =>
+    invoke<string>("read_log_file", { id, fileName, maxBytes: maxBytes ?? null }),
 
   getLogsDir: (id: string) => invoke<string>("get_logs_dir", { id }),
 

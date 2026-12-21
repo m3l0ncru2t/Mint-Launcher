@@ -1345,31 +1345,39 @@ pub fn list_log_files(state: State<AppState>, id: String) -> Result<Vec<LogEntry
 /// days every poll froze the window. A live `latest.log` now only reads its
 /// tail; a rotated `.gz` still has to be decompressed in full to find its end.
 #[tauri::command]
-pub async fn read_log_file(state: State<'_, AppState>, id: String, file_name: String) -> Result<String, String> {
+pub async fn read_log_file(
+    state: State<'_, AppState>,
+    id: String,
+    file_name: String,
+    max_bytes: Option<usize>,
+) -> Result<String, String> {
     let dir = resolve_logs_dir(&state, &id)?;
     let path = safe_child(&dir, &file_name)?;
     let is_gz = file_name.to_lowercase().ends_with(".gz");
-    tauri::async_runtime::spawn_blocking(move || read_log_text(&path, is_gz))
+    // The console/chat tails poll this every couple of seconds and only show the last
+    // few thousand lines, so they ask for a small tail; the log viewer gets the full cap.
+    let limit = max_bytes.unwrap_or(MAX_LOG_TEXT_BYTES).clamp(16 * 1024, MAX_LOG_TEXT_BYTES);
+    tauri::async_runtime::spawn_blocking(move || read_log_text(&path, is_gz, limit))
         .await
         .map_err(|e| e.to_string())?
 }
 
-fn read_log_text(path: &std::path::Path, is_gz: bool) -> Result<String, String> {
+fn read_log_text(path: &std::path::Path, is_gz: bool, limit: usize) -> Result<String, String> {
     use std::io::{Seek, SeekFrom};
     let (bytes, truncated) = if is_gz {
         let raw = std::fs::read(path).map_err(|e| e.to_string())?;
         let mut decoder = flate2::read::GzDecoder::new(std::io::Cursor::new(raw));
         let mut out = Vec::new();
         decoder.read_to_end(&mut out).map_err(|e| e.to_string())?;
-        let truncated = out.len() > MAX_LOG_TEXT_BYTES;
+        let truncated = out.len() > limit;
         if truncated {
-            out.drain(..out.len() - MAX_LOG_TEXT_BYTES);
+            out.drain(..out.len() - limit);
         }
         (out, truncated)
     } else {
         let mut file = std::fs::File::open(path).map_err(|e| e.to_string())?;
         let len = file.metadata().map_err(|e| e.to_string())?.len();
-        let start = len.saturating_sub(MAX_LOG_TEXT_BYTES as u64);
+        let start = len.saturating_sub(limit as u64);
         file.seek(SeekFrom::Start(start)).map_err(|e| e.to_string())?;
         let mut out = Vec::with_capacity((len - start) as usize);
         file.read_to_end(&mut out).map_err(|e| e.to_string())?;
@@ -1380,7 +1388,11 @@ fn read_log_text(path: &std::path::Path, is_gz: bool) -> Result<String, String> 
         // The cut usually lands mid-line (or mid-character) - drop that
         // partial first line rather than showing a mangled fragment.
         let tail = text.split_once('\n').map_or(text.as_ref(), |(_, rest)| rest);
-        Ok(format!("(showing only the last {}MB of this log)\n…\n{tail}", MAX_LOG_TEXT_BYTES / (1024 * 1024)))
+        if limit >= 1024 * 1024 {
+            Ok(format!("(showing only the last {}MB of this log)\n…\n{tail}", limit / (1024 * 1024)))
+        } else {
+            Ok(format!("…\n{tail}"))
+        }
     } else {
         Ok(text.into_owned())
     }

@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
+
+const MAX_SHOWN = 1500;
 import { api } from "../api";
 import { useAutoFollow } from "../hooks/useAutoFollow";
 import { isMintPollLine } from "../lib/consoleFilter";
@@ -43,7 +45,9 @@ export function ServerConsolePanel({ instanceId, logLines, isRunning }: Props) {
   // unrelated re-renders (TPS/stats/player-count polling in InstanceDetail
   // fires every few seconds).
   const displayLines = useMemo(
-    () => (hasLiveLines ? logLines : fallbackContent.split("\n")).filter((line) => !isMintPollLine(line)),
+    // (only the newest MAX_SHOWN: thousands of line <div>s made switching to this tab, and
+    // every new line, slow - Copy still copies what's shown)
+    () => (hasLiveLines ? logLines : fallbackContent.split("\n")).filter((line) => !isMintPollLine(line)).slice(-MAX_SHOWN),
     [hasLiveLines, logLines, fallbackContent],
   );
 
@@ -55,7 +59,7 @@ export function ServerConsolePanel({ instanceId, logLines, isRunning }: Props) {
     let cancelled = false;
     function poll() {
       api
-        .readLogFile(instanceId, "latest.log")
+        .readLogFile(instanceId, "latest.log", 256 * 1024)
         .then((text) => !cancelled && setFallbackContent(text))
         .catch(() => !cancelled && setFallbackContent(""));
     }

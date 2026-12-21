@@ -30,7 +30,7 @@ export function ChatPanel({ instanceId, logLines, isRunning }: Props) {
     let cancelled = false;
     function poll() {
       api
-        .readLogFile(instanceId, "latest.log")
+        .readLogFile(instanceId, "latest.log", 256 * 1024)
         .then((text) => !cancelled && setFallbackContent(text))
         .catch(() => !cancelled && setFallbackContent(""));
     }
@@ -47,7 +47,7 @@ export function ChatPanel({ instanceId, logLines, isRunning }: Props) {
   // re-render (TPS/stats polling elsewhere) got more expensive the longer a
   // server had been logging.
   const entries = useMemo(
-    () => parseChatLines(hasLiveLines ? logLines.join("\n") : fallbackContent),
+    () => parseChatLines(hasLiveLines ? logLines.join("\n") : fallbackContent).slice(-500),   // (newest 500: a long list made the tab slow)
     [hasLiveLines, logLines, fallbackContent],
   );
 
